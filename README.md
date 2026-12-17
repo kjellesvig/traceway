@@ -6,12 +6,13 @@ between trips, so you can see what is left.
 
 ## Features
 
+- Projects (e.g. one per town), each with its own tracks and distance
 - Start/Stop button; tracking runs in a foreground service (keeps going with the screen locked)
 - OpenStreetMap map via [osmdroid](https://github.com/osmdroid/osmdroid), no API key needed
 - Green tracks drawn roughly the width of a street at any zoom level
 - Filters out inaccurate GPS fixes (> 25 m) and jumps (> 400 m)
 - Distance for the current trip and in total
-- Export all tracks as GPX
+- Export a project's tracks as GPX
 - No account, no cloud: tracks are stored only on the phone
 
 The app's interface is in Norwegian.

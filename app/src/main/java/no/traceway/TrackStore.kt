@@ -4,7 +4,6 @@ import android.content.Context
 import android.location.Location
 import android.os.Handler
 import android.os.Looper
-import java.io.File
 
 /**
  * All driven tracks, kept in memory and appended to a plain text file:
@@ -30,15 +29,21 @@ object TrackStore {
     var recording = false; private set
 
     private var listener: Listener? = null
-    private var loaded = false
+    /** Id of the project whose track is in memory. */
+    var projectId: String? = null; private set
     private val main = Handler(Looper.getMainLooper())
 
-    private fun file(ctx: Context) = File(ctx.filesDir, "track.txt")
+    private fun file(ctx: Context) = Projects.file(ctx, projectId ?: Projects.current(ctx).id)
 
+    /** Loads the current project's track, unless it is already in memory. */
     @Synchronized
     fun load(ctx: Context) {
-        if (loaded) return
-        loaded = true
+        val id = Projects.current(ctx).id
+        if (projectId == id) return
+        projectId = id
+        segments.clear()
+        totalMeters = 0.0
+        sessionMeters = 0.0
         val f = file(ctx)
         if (!f.exists()) return
         f.forEachLine { line ->
@@ -110,9 +115,9 @@ object TrackStore {
         if (recording) newSegment(ctx)
     }
 
-    fun toGpx(): String = buildString {
+    fun toGpx(name: String): String = buildString {
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        append("<gpx version=\"1.1\" creator=\"Traceway\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n<trk><name>Traceway</name>\n")
+        append("<gpx version=\"1.1\" creator=\"Traceway\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n<trk><name>${name.replace("&", "&amp;").replace("<", "&lt;")}</name>\n")
         val iso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
             .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
         for (seg in segments) {

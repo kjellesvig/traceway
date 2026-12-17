@@ -10,7 +10,14 @@ import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
@@ -72,13 +79,12 @@ class MainActivity : Activity(), TrackStore.Listener {
 
         TrackStore.load(applicationContext)
         drawAll()
-        TrackStore.segments.lastOrNull()?.lastOrNull()?.let {
-            map.controller.setCenter(GeoPoint(it.lat, it.lon))
-        }
+        centerOnTrack()
 
         toggle.setOnClickListener { onToggle() }
         findViewById<TextView>(R.id.locate).setOnClickListener { followMe() }
         findViewById<TextView>(R.id.menu).setOnClickListener { showMenu(it) }
+        stats.setOnClickListener { showProjects() }
 
         if (hasLocationPermission()) enableMyLocation() else requestPerms()
         render()
@@ -128,10 +134,16 @@ class MainActivity : Activity(), TrackStore.Listener {
 
     private fun updateStats() {
         val total = km(TrackStore.totalMeters)
-        stats.text = if (TrackStore.recording)
-            "● Sporer  ·  denne turen ${km(TrackStore.sessionMeters)}\nTotalt kjørt: $total"
-        else
-            "Totalt kjørt: $total"
+        val name = Projects.current(this).name
+        val sb = SpannableStringBuilder()
+        sb.append("$name  ▾", StyleSpan(android.graphics.Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(RelativeSizeSpan(1.15f), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.append("\n")
+        sb.append(
+            if (TrackStore.recording) "● Sporer  ·  denne turen ${km(TrackStore.sessionMeters)}  ·  totalt $total"
+            else "Totalt kjørt: $total"
+        )
+        stats.text = sb
     }
 
     private fun km(m: Double) = String.format(Locale("nb", "NO"), "%.1f km", m / 1000.0)
@@ -227,20 +239,107 @@ class MainActivity : Activity(), TrackStore.Listener {
         startAfterPermission = false
     }
 
+    private fun centerOnTrack() {
+        TrackStore.segments.lastOrNull { it.isNotEmpty() }?.last()?.let {
+            map.controller.setCenter(GeoPoint(it.lat, it.lon))
+        }
+    }
+
+    // ---- Projects ----
+
+    private fun showProjects() {
+        val all = Projects.list(this)
+        val current = Projects.current(this)
+        val labels = all.map { if (it.id == current.id) "✓  ${it.name}" else "     ${it.name}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Prosjekter")
+            .setItems(labels) { _, i -> switchProject(all[i].id) }
+            .setPositiveButton("Nytt prosjekt") { _, _ -> askName("Nytt prosjekt", "") { name ->
+                val p = Projects.create(this, name)
+                switchProject(p.id)
+            } }
+            .setNegativeButton("Lukk", null)
+            .show()
+    }
+
+    private fun switchProject(id: String) {
+        if (id == TrackStore.projectId) return
+        if (TrackStore.recording) {
+            Toast.makeText(this, "Stopp sporingen før du bytter prosjekt", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Projects.setCurrent(this, id)
+        TrackStore.load(applicationContext)
+        drawAll()
+        centerOnTrack()
+        render()
+    }
+
+    private fun askName(title: String, initial: String, onOk: (String) -> Unit) {
+        val input = EditText(this).apply {
+            setText(initial)
+            setSelection(initial.length)
+            hint = "F.eks. Fredrikstad"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            isSingleLine = true
+        }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = FrameLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(input) }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(box)
+            .setNegativeButton("Avbryt", null)
+            .setPositiveButton("OK") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotEmpty()) onOk(name)
+            }
+            .create()
+        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dlg.show()
+        input.requestFocus()
+    }
+
     // ---- Menu ----
 
     private fun showMenu(anchor: android.view.View) {
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "Eksporter GPX")
-            menu.add(0, 2, 1, "Slett alle spor")
+            menu.add(0, 1, 0, "Prosjekter …")
+            menu.add(0, 2, 1, "Eksporter GPX")
+            menu.add(0, 3, 2, "Gi prosjektet nytt navn")
+            menu.add(0, 4, 3, "Tøm sporene i prosjektet")
+            menu.add(0, 5, 4, "Slett prosjektet")
             setOnMenuItemClickListener {
                 when (it.itemId) {
-                    1 -> exportGpx()
-                    2 -> confirmClear()
+                    1 -> showProjects()
+                    2 -> exportGpx()
+                    3 -> { val p = Projects.current(this@MainActivity)
+                        askName("Nytt navn", p.name) { n -> Projects.rename(this@MainActivity, p.id, n); updateStats() } }
+                    4 -> confirmClear()
+                    5 -> confirmDeleteProject()
                 }
                 true
             }
         }.show()
+    }
+
+    private fun confirmDeleteProject() {
+        if (TrackStore.recording) {
+            Toast.makeText(this, "Stopp sporingen først", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val p = Projects.current(this)
+        AlertDialog.Builder(this)
+            .setTitle("Slette «${p.name}»?")
+            .setMessage("Prosjektet og alle sporene i det fjernes. Dette kan ikke angres.")
+            .setNegativeButton("Avbryt", null)
+            .setPositiveButton("Slett") { _, _ ->
+                Projects.delete(this, p.id)
+                TrackStore.load(applicationContext)
+                drawAll()
+                centerOnTrack()
+                render()
+            }
+            .show()
     }
 
     private fun exportGpx() {
@@ -250,8 +349,10 @@ class MainActivity : Activity(), TrackStore.Listener {
         }
         val dir = File(cacheDir, "exports").apply { mkdirs() }
         val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(java.util.Date())
-        val f = File(dir, "traceway_$stamp.gpx")
-        f.writeText(TrackStore.toGpx())
+        val name = Projects.current(this).name
+        val slug = name.lowercase().replace(Regex("[^a-z0-9æøå]+"), "-").trim('-').ifEmpty { "traceway" }
+        val f = File(dir, "${slug}_$stamp.gpx")
+        f.writeText(TrackStore.toGpx(name))
         val uri = FileProvider.getUriForFile(this, "no.traceway.files", f)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/gpx+xml"
@@ -263,8 +364,8 @@ class MainActivity : Activity(), TrackStore.Listener {
 
     private fun confirmClear() {
         AlertDialog.Builder(this)
-            .setTitle("Slette alle spor?")
-            .setMessage("Alle registrerte gater fjernes fra kartet. Dette kan ikke angres.")
+            .setTitle("Tømme sporene i «${Projects.current(this).name}»?")
+            .setMessage("Alle registrerte gater i prosjektet fjernes fra kartet. Dette kan ikke angres.")
             .setNegativeButton("Avbryt", null)
             .setPositiveButton("Slett") { _, _ ->
                 TrackStore.clear(applicationContext)
