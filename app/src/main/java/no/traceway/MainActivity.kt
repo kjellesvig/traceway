@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -32,6 +33,9 @@ import org.osmdroid.util.TileSystem
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.milestones.MilestoneManager
+import org.osmdroid.views.overlay.milestones.MilestonePathDisplayer
+import org.osmdroid.views.overlay.milestones.MilestonePixelDistanceLister
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
@@ -44,7 +48,7 @@ class MainActivity : Activity(), TrackStore.Listener {
         /** Drawn width of a driven street, in metres on the ground. */
         private const val STREET_WIDTH_M = 12.0
         private const val MIN_WIDTH_PX = 5f
-        private val GREEN = Color.argb(200, 0, 200, 83)
+        private val GREEN = Color.rgb(22, 190, 90)
     }
 
     private lateinit var map: MapView
@@ -180,6 +184,7 @@ class MainActivity : Activity(), TrackStore.Listener {
             isAntiAlias = true
         }
         l.infoWindow = null
+        l.setMilestoneManagers(arrowsFor(l.outlinePaint.strokeWidth))
         // Keep tracks below the "my location" marker.
         val idx = myLocation?.let { map.overlays.indexOf(it) } ?: -1
         if (idx >= 0) map.overlays.add(idx, l) else map.overlays.add(l)
@@ -195,7 +200,40 @@ class MainActivity : Activity(), TrackStore.Listener {
 
     private fun updateWidths() {
         val w = widthPx()
-        lines.forEach { it.outlinePaint.strokeWidth = w }
+        lines.forEach {
+            it.outlinePaint.strokeWidth = w
+            it.setMilestoneManagers(arrowsFor(w))
+        }
+    }
+
+    /**
+     * White chevrons along the track pointing the way it was driven. Hidden when zoomed
+     * out so far that the green line is too thin to hold them.
+     */
+    private fun arrowsFor(widthPx: Float): List<MilestoneManager> {
+        val dp = resources.displayMetrics.density
+        if (widthPx < 12 * dp) return emptyList()
+        val half = widthPx * 0.28f
+        val arrow = Path().apply {
+            moveTo(-half, -half)
+            lineTo(half * 0.4f, 0f)
+            lineTo(-half, half)
+        }
+        val paint = Paint().apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = maxOf(2 * dp, widthPx * 0.14f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            isAntiAlias = true
+        }
+        val spacing = maxOf(widthPx * 4.0, 56.0 * dp)
+        return listOf(
+            MilestoneManager(
+                MilestonePixelDistanceLister(spacing / 2, spacing),
+                MilestonePathDisplayer(0.0, true, arrow, paint) // true = rotate with the track
+            )
+        )
     }
 
     // ---- Location ----
