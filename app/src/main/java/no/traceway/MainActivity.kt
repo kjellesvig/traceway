@@ -65,6 +65,7 @@ class MainActivity : Activity(), TrackStore.Listener {
         map = findViewById(R.id.map)
         toggle = findViewById(R.id.toggle)
         stats = findViewById(R.id.stats)
+        applySystemBarInsets()
 
         map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
@@ -199,12 +200,56 @@ class MainActivity : Activity(), TrackStore.Listener {
 
     // ---- Location ----
 
+    /** Shows the user's position, and moves the map there as soon as it is known. */
     private fun enableMyLocation() {
         if (myLocation != null) return
         val o = MyLocationNewOverlay(GpsMyLocationProvider(this), map)
         o.enableMyLocation()
         map.overlays.add(o)
         myLocation = o
+
+        // Jump straight to the last known position, then follow the first real fix.
+        lastKnownLocation()?.let {
+            map.controller.setZoom(17.0)
+            map.controller.setCenter(GeoPoint(it.latitude, it.longitude))
+        }
+        o.runOnFirstFix { runOnUiThread { followMe() } }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun lastKnownLocation(): android.location.Location? {
+        if (!hasLocationPermission()) return null
+        val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        return lm.getProviders(true)
+            .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+    }
+
+    /** Keeps the top card below the status bar and the buttons above the navigation bar. */
+    private fun applySystemBarInsets() {
+        val topBar = findViewById<android.view.View>(R.id.topBar)
+        val locate = findViewById<android.view.View>(R.id.locate)
+        val base = 12 * resources.displayMetrics.density
+        val topLp = topBar.layoutParams as FrameLayout.LayoutParams
+        val toggleLp = toggle.layoutParams as FrameLayout.LayoutParams
+        val locateLp = locate.layoutParams as FrameLayout.LayoutParams
+        val topMargin0 = topLp.topMargin
+        val toggleBottom0 = toggleLp.bottomMargin
+        val locateBottom0 = locateLp.bottomMargin
+        findViewById<android.view.View>(R.id.root).setOnApplyWindowInsetsListener { _, insets ->
+            val bars = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(insets)
+                .getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                    androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            topLp.topMargin = topMargin0 + bars.top
+            topLp.leftMargin = (base + bars.left).toInt()
+            topLp.rightMargin = (base + bars.right).toInt()
+            toggleLp.bottomMargin = toggleBottom0 + bars.bottom
+            locateLp.bottomMargin = locateBottom0 + bars.bottom
+            topBar.layoutParams = topLp
+            toggle.layoutParams = toggleLp
+            locate.layoutParams = locateLp
+            insets
+        }
     }
 
     private fun followMe() {
