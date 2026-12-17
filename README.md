@@ -1,22 +1,24 @@
 # Traceway
 
-Android-app som sporer hvilke gater du har kjørt, for eksempel for å planlegge Street View-opptak.
-Trykk **Start**, kjør, trykk **Stopp**. Gatene du har kjørt tegnes grønne på kartet og blir liggende
-mellom turene, slik at du ser hva som gjenstår.
+An Android app that tracks which streets you have driven, for example to plan Street View recording.
+Tap **Start**, drive, tap **Stop**. The streets you have driven are drawn green on the map and stay there
+between trips, so you can see what is left.
 
-## Funksjoner
+## Features
 
-- Start/Stopp-knapp, sporing i forgrunnstjeneste (fortsetter med låst skjerm)
-- OpenStreetMap-kart via [osmdroid](https://github.com/osmdroid/osmdroid), ingen API-nøkkel
-- Grønne spor med bredde omtrent som en gate, uansett zoomnivå
-- Filtrerer bort unøyaktige GPS-punkter (> 25 m) og hopp (> 400 m)
-- Distanse for turen og totalt
-- Eksport av alle spor som GPX
-- Ingen konto, ingen sky: sporene lagres bare på telefonen
+- Start/Stop button; tracking runs in a foreground service (keeps going with the screen locked)
+- OpenStreetMap map via [osmdroid](https://github.com/osmdroid/osmdroid), no API key needed
+- Green tracks drawn roughly the width of a street at any zoom level
+- Filters out inaccurate GPS fixes (> 25 m) and jumps (> 400 m)
+- Distance for the current trip and in total
+- Export all tracks as GPX
+- No account, no cloud: tracks are stored only on the phone
 
-## Bygg
+The app's interface is in Norwegian.
 
-Krever JDK 17+ og Android SDK (platform 35).
+## Build
+
+Requires JDK 17+ and the Android SDK (platform 35).
 
 ```sh
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
@@ -26,9 +28,9 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
 ## Tips
 
-Strømsparing på enkelte telefoner (Samsung, Xiaomi m.fl.) kan stoppe sporingen i bakgrunnen.
-Sett batteribruk for Traceway til «Ubegrenset».
+Battery optimization on some phones (Samsung, Xiaomi and others) can stop tracking in the background.
+Set Traceway's battery usage to "Unrestricted".
 
-## Lisens
+## License
 
-MIT, se [LICENSE](LICENSE). Kartdata © OpenStreetMap-bidragsytere.
+MIT, see [LICENSE](LICENSE). Map data © OpenStreetMap contributors.
