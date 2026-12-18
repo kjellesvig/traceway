@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
@@ -32,6 +33,8 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.TileSystem
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.Projection
+import org.osmdroid.views.overlay.FolderOverlay
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.milestones.MilestoneManager
 import org.osmdroid.views.overlay.milestones.MilestonePathDisplayer
@@ -41,14 +44,16 @@ import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.io.File
 import java.util.Locale
 
-class MainActivity : Activity(), TrackStore.Listener {
+class MainActivity : Activity(), TrackStore.Listener, android.location.LocationListener {
 
     companion object {
         private const val REQ_PERMS = 10
         /** Drawn width of a driven street, in metres on the ground. */
-        private const val STREET_WIDTH_M = 12.0
-        private const val MIN_WIDTH_PX = 5f
+        private const val STREET_WIDTH_M = 6.0
+        private const val MIN_WIDTH_PX = 3f
         private val GREEN = Color.rgb(22, 190, 90)
+        /** Opacity of the whole track layer (0-255). */
+        private const val TRACK_ALPHA = 170
     }
 
     private lateinit var map: MapView
@@ -56,7 +61,12 @@ class MainActivity : Activity(), TrackStore.Listener {
     private lateinit var stats: TextView
     private var myLocation: MyLocationNewOverlay? = null
     private val lines = mutableListOf<Polyline>()
+    /** Tracks are drawn opaque into this layer, which is then blended onto the map as a whole. */
+    private val trackLayer = TrackLayer(TRACK_ALPHA)
     private var startAfterPermission = false
+    private lateinit var compass: TextView
+    /** true = the map turns so the driving direction is always up, like a car GPS. */
+    private var headingUp = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +79,7 @@ class MainActivity : Activity(), TrackStore.Listener {
         map = findViewById(R.id.map)
         toggle = findViewById(R.id.toggle)
         stats = findViewById(R.id.stats)
+        compass = findViewById(R.id.compass)
         applySystemBarInsets()
 
         map.setTileSource(TileSourceFactory.MAPNIK)
@@ -77,6 +88,7 @@ class MainActivity : Activity(), TrackStore.Listener {
         map.isTilesScaledToDpi = true
         map.controller.setZoom(16.0)
         map.controller.setCenter(GeoPoint(59.9139, 10.7522))
+        map.overlays.add(trackLayer)
         map.addMapListener(object : MapListener {
             override fun onScroll(event: ScrollEvent?) = false
             override fun onZoom(event: ZoomEvent?): Boolean { updateWidths(); return false }
@@ -88,6 +100,8 @@ class MainActivity : Activity(), TrackStore.Listener {
 
         toggle.setOnClickListener { onToggle() }
         findViewById<TextView>(R.id.locate).setOnClickListener { followMe() }
+        compass.setOnClickListener { setHeadingUp(!headingUp) }
+        headingUp = getPreferences(MODE_PRIVATE).getBoolean("headingUp", false)
         findViewById<TextView>(R.id.menu).setOnClickListener { showMenu(it) }
         stats.setOnClickListener { showProjects() }
 
@@ -97,6 +111,7 @@ class MainActivity : Activity(), TrackStore.Listener {
 
     override fun onResume() {
         super.onResume()
+        setHeadingUp(headingUp)
         map.onResume()
         myLocation?.enableMyLocation()
         TrackStore.setListener(this)
@@ -106,6 +121,7 @@ class MainActivity : Activity(), TrackStore.Listener {
     }
 
     override fun onPause() {
+        stopHeadingUpdates()
         TrackStore.setListener(null)
         myLocation?.disableMyLocation()
         map.onPause()
@@ -163,7 +179,7 @@ class MainActivity : Activity(), TrackStore.Listener {
     }
 
     private fun drawAll() {
-        lines.forEach { map.overlays.remove(it) }
+        lines.forEach { trackLayer.remove(it) }
         lines.clear()
         for (seg in TrackStore.segments) {
             val l = newLine()
@@ -185,9 +201,7 @@ class MainActivity : Activity(), TrackStore.Listener {
         }
         l.infoWindow = null
         l.setMilestoneManagers(arrowsFor(l.outlinePaint.strokeWidth))
-        // Keep tracks below the "my location" marker.
-        val idx = myLocation?.let { map.overlays.indexOf(it) } ?: -1
-        if (idx >= 0) map.overlays.add(idx, l) else map.overlays.add(l)
+        trackLayer.add(l)
         return l
     }
 
@@ -212,8 +226,8 @@ class MainActivity : Activity(), TrackStore.Listener {
      */
     private fun arrowsFor(widthPx: Float): List<MilestoneManager> {
         val dp = resources.displayMetrics.density
-        if (widthPx < 12 * dp) return emptyList()
-        val half = widthPx * 0.28f
+        if (widthPx < 7 * dp) return emptyList()
+        val half = widthPx * 0.32f
         val arrow = Path().apply {
             moveTo(-half, -half)
             lineTo(half * 0.4f, 0f)
@@ -222,12 +236,12 @@ class MainActivity : Activity(), TrackStore.Listener {
         val paint = Paint().apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = maxOf(2 * dp, widthPx * 0.14f)
+            strokeWidth = maxOf(1.5f * dp, widthPx * 0.16f)
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             isAntiAlias = true
         }
-        val spacing = maxOf(widthPx * 4.0, 56.0 * dp)
+        val spacing = maxOf(widthPx * 6.0, 56.0 * dp)
         return listOf(
             MilestoneManager(
                 MilestonePixelDistanceLister(spacing / 2, spacing),
@@ -274,6 +288,8 @@ class MainActivity : Activity(), TrackStore.Listener {
         val topMargin0 = topLp.topMargin
         val toggleBottom0 = toggleLp.bottomMargin
         val locateBottom0 = locateLp.bottomMargin
+        val compassLp = compass.layoutParams as FrameLayout.LayoutParams
+        val compassBottom0 = compassLp.bottomMargin
         findViewById<android.view.View>(R.id.root).setOnApplyWindowInsetsListener { _, insets ->
             val bars = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(insets)
                 .getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
@@ -286,8 +302,58 @@ class MainActivity : Activity(), TrackStore.Listener {
             topBar.layoutParams = topLp
             toggle.layoutParams = toggleLp
             locate.layoutParams = locateLp
+            compassLp.bottomMargin = compassBottom0 + bars.bottom
+            compass.layoutParams = compassLp
             insets
         }
+    }
+
+    // ---- Heading-up rotation ----
+
+    private fun setHeadingUp(on: Boolean) {
+        headingUp = on
+        getPreferences(MODE_PRIVATE).edit().putBoolean("headingUp", on).apply()
+        compass.setBackgroundResource(if (on) R.drawable.round_btn_active else R.drawable.round_btn)
+        if (on && hasLocationPermission()) {
+            startHeadingUpdates()
+            followMe()
+        } else {
+            stopHeadingUpdates()
+            map.mapOrientation = 0f
+        }
+        updateCompass()
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startHeadingUpdates() {
+        val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        lm.removeUpdates(this)
+        lm.requestLocationUpdates(android.location.LocationManager.GPS_PROVIDER, 1000L, 0f, this)
+    }
+
+    private fun stopHeadingUpdates() {
+        (getSystemService(LOCATION_SERVICE) as android.location.LocationManager).removeUpdates(this)
+    }
+
+    override fun onLocationChanged(location: android.location.Location) {
+        // Bearing is only meaningful while moving; keep the last rotation when standing still.
+        if (!headingUp || !location.hasBearing() || location.speed < 2f) return
+        val target = -location.bearing
+        var diff = (target - map.mapOrientation) % 360f
+        if (diff > 180f) diff -= 360f
+        if (diff < -180f) diff += 360f
+        map.mapOrientation = map.mapOrientation + diff * 0.6f   // light smoothing against GPS jitter
+        updateCompass()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    override fun onProviderEnabled(provider: String) {}
+    override fun onProviderDisabled(provider: String) {}
+
+    /** The compass needle always points north. */
+    private fun updateCompass() {
+        compass.rotation = map.mapOrientation
     }
 
     private fun followMe() {
@@ -456,5 +522,28 @@ class MainActivity : Activity(), TrackStore.Listener {
                 updateStats()
             }
             .show()
+    }
+}
+
+/**
+ * Draws its children into an offscreen layer and blends that onto the map with [alpha].
+ * Translucent polylines drawn directly show darker spots where segments overlap; this keeps
+ * the whole track evenly transparent, including where tracks cross.
+ */
+private class TrackLayer(private val alpha: Int) : FolderOverlay() {
+    private var depth = 0
+
+    private fun layered(c: Canvas, block: () -> Unit) {
+        if (depth > 0) { block(); return }
+        depth++
+        val save = c.saveLayerAlpha(null, alpha)
+        try { block() } finally { c.restoreToCount(save); depth-- }
+    }
+
+    override fun draw(c: Canvas, p: Projection) = layered(c) { super.draw(c, p) }
+
+    override fun draw(c: Canvas, m: MapView, shadow: Boolean) {
+        if (shadow) return
+        layered(c) { super.draw(c, m, shadow) }
     }
 }
