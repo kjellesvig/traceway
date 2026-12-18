@@ -49,8 +49,8 @@ class MainActivity : Activity(), TrackStore.Listener, android.location.LocationL
     companion object {
         private const val REQ_PERMS = 10
         /** Drawn width of a driven street, in metres on the ground. */
-        private const val STREET_WIDTH_M = 6.0
-        private const val MIN_WIDTH_PX = 3f
+        private const val STREET_WIDTH_M = 4.2
+        private const val MIN_WIDTH_PX = 2f
         private val GREEN = Color.rgb(22, 190, 90)
         /** Opacity of the whole track layer (0-255). */
         private const val TRACK_ALPHA = 170
@@ -226,7 +226,7 @@ class MainActivity : Activity(), TrackStore.Listener, android.location.LocationL
      */
     private fun arrowsFor(widthPx: Float): List<MilestoneManager> {
         val dp = resources.displayMetrics.density
-        if (widthPx < 7 * dp) return emptyList()
+        if (widthPx < 5 * dp) return emptyList()
         val half = widthPx * 0.32f
         val arrow = Path().apply {
             moveTo(-half, -half)
